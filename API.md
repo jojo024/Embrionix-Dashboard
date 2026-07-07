@@ -40,6 +40,7 @@ Returns all devices enriched with live polling data.
       "name": "EM6-MCR-01",
       "management_ip_red": "192.168.1.100",
       "management_ip_blue": "192.168.2.100",
+      "active_interface": "red",
       "status": "online",
       "last_polled_at": "2026-06-16T14:21:55Z",
       "reachable_red": true,
@@ -53,8 +54,14 @@ Returns all devices enriched with live polling data.
 
 `status` is one of: `online` | `warning` | `critical` | `offline` | `unknown`
 
-`reachable_red` / `reachable_blue` reflect the independent L4 (TCP) probe of each
-management path when `polling.icmp_enabled` is set (see
+`active_interface` (`red` | `blue` | `""`) is which management path serves the
+HTTP API — the EM6 exposes it on only one path at a time. It is detected when
+the device is added, kept current by the poller (automatic failover), and
+re-detected when a management IP is edited. The field is server-managed:
+values sent on create/update are ignored.
+
+`reachable_red` / `reachable_blue` reflect the independent per-path probe when
+`polling.icmp_enabled` is set (see
 [Dual-path reachability](#dual-path-reachability)).
 
 The `polling_data` object is the full live snapshot collected from the EM6. See
@@ -396,12 +403,21 @@ reachability probe against **both** the Red and Blue management IPs, in addition
 to the full REST poll. The results populate `reachable_red` and `reachable_blue`
 on the device and each `PollResult`.
 
-- **Red** is always probed with a **TCP connect** to port 80 — it runs the HTTP
-  management API, so a successful connect proves the device is actually serving.
-- **Blue** is probed per `polling.blue_probe`: **`icmp`** (default) or **`tcp`**.
-  EM6 second/Blue interfaces typically answer ICMP but **do not** run the HTTP
-  management server, so a TCP probe there would falsely read offline. ICMP uses
-  the operating system's `ping` command (no raw sockets, no elevated privileges).
+The EM6 serves its HTTP API on **only one path at a time** — the device's
+`active_interface` (Red *or* Blue, detected at add time and kept current by the
+poller). The probe method follows it:
+
+- The **active** path is probed with a **TCP connect** to port 80 — it runs the
+  HTTP management API, so a successful connect proves the device is actually
+  serving.
+- The **standby** path answers ICMP but **does not** run the HTTP management
+  server, so a TCP probe there would falsely read offline. It is probed per
+  `polling.blue_probe`: **`icmp`** (default) or **`tcp`**. ICMP uses the
+  operating system's `ping` command (no raw sockets, no elevated privileges).
+
+The full REST poll runs only against the active path; if it fails there, the
+poller retries once on the standby and, on success, switches (and persists) the
+device's active interface.
 
 > **Why the OS `ping` and not a raw socket?** Raw ICMP echo sockets require
 > elevated privileges on Windows (and `CAP_NET_RAW` on Linux). Shelling out to the

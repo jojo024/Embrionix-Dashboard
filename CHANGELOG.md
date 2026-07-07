@@ -7,6 +7,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added — active-interface polling (#40)
+- The EM6 serves its HTTP API on **only one management path at a time** (Red *or*
+  Blue). The dashboard now detects which one when a device is added (both IPs are
+  probed at the API level), records it as the device's `active_interface`, and
+  from then on **polls the API only on the active path and pings the other**.
+- **Automatic failover**: when an API poll fails on the active path, the poller
+  retries once on the standby; on success the active interface is switched and
+  persisted — no manual intervention when the device fails over Red↔Blue.
+- Editing a device's management IPs re-detects the active interface;
+  `active_interface` itself is server-managed and ignored on write.
+- The reachability probe now follows the active interface: the **active** path
+  gets a TCP connect to :80 (it runs the HTTP server), the **standby** path is
+  pinged via ICMP (`polling.blue_probe: tcp` still forces TCP for the standby).
+- UI: an **API badge** on the device card and the device-detail Network panel
+  marks which path currently serves the API.
+
 ### Removed — phased roadmap
 - Retired the big-picture phased roadmap now that the platform is feature-complete;
   work continues as features and bug fixes. Removed `ROADMAP.md`, the dashboard

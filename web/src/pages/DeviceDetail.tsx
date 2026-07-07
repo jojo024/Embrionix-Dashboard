@@ -42,6 +42,17 @@ function InfoRow({ label, value, mono }: { label: string; value?: string | numbe
   )
 }
 
+function ApiBadge() {
+  return (
+    <span
+      className="text-[9px] font-semibold uppercase tracking-wider text-sky-400 bg-sky-500/10 border border-sky-500/30 rounded px-1"
+      title="Active interface — the device API is polled on this path"
+    >
+      API
+    </span>
+  )
+}
+
 function MetricCard({ label, value, unit, warn, icon: Icon }: {
   label: string; value?: number | null; unit: string; warn?: boolean
   icon: React.ComponentType<{ className?: string }>
@@ -132,6 +143,7 @@ function OverviewTab({ device }: { device: ReturnType<typeof useDevice>['data'] 
           <div className="flex items-center justify-between py-2.5 border-b border-surface-800 gap-4">
             <span className="text-xs text-slate-500 shrink-0 w-40">IP (Red)</span>
             <span className="flex items-center gap-2 text-xs font-mono text-slate-300">
+              {device.active_interface === 'red' && <ApiBadge />}
               {device.reachable_red != null && (
                 <span className={clsx('status-dot', device.reachable_red ? 'status-online' : 'status-offline')} />
               )}
@@ -141,6 +153,7 @@ function OverviewTab({ device }: { device: ReturnType<typeof useDevice>['data'] 
           <div className="flex items-center justify-between py-2.5 border-b border-surface-800 gap-4">
             <span className="text-xs text-slate-500 shrink-0 w-40">IP (Blue)</span>
             <span className="flex items-center gap-2 text-xs font-mono text-slate-300">
+              {device.active_interface === 'blue' && <ApiBadge />}
               {device.reachable_blue != null && (
                 <span className={clsx('status-dot', device.reachable_blue ? 'status-online' : 'status-offline')} />
               )}

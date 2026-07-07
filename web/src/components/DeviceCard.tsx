@@ -33,12 +33,21 @@ function MetricChip({ icon: Icon, value, label, warn }: {
   );
 }
 
-function NetworkStatus({ label, reachable }: { label: string; reachable?: boolean }) {
+function NetworkStatus({ label, reachable, api }: { label: string; reachable?: boolean; api?: boolean }) {
+  const apiBadge = api && (
+    <span
+      className="text-[9px] font-semibold uppercase tracking-wider text-sky-400 bg-sky-500/10 border border-sky-500/30 rounded px-1"
+      title="Active interface — the device API is polled on this path"
+    >
+      API
+    </span>
+  );
   if (reachable === undefined) {
     return (
       <div className="flex items-center gap-1 text-xs text-slate-500">
         <span className="w-1.5 h-1.5 rounded-full bg-slate-600" />
         <span>{label}</span>
+        {apiBadge}
       </div>
     );
   }
@@ -48,6 +57,7 @@ function NetworkStatus({ label, reachable }: { label: string; reachable?: boolea
         ? <Wifi className="w-3 h-3" />
         : <WifiOff className="w-3 h-3" />}
       <span>{label}</span>
+      {apiBadge}
     </div>
   );
 }
@@ -166,11 +176,13 @@ export function DeviceCard({ device }: Props) {
           <NetworkStatus
             label={device.management_ip_red || 'Red—'}
             reachable={device.reachable_red}
+            api={device.active_interface === 'red'}
           />
           {device.management_ip_blue && (
             <NetworkStatus
               label={device.management_ip_blue || 'Blue—'}
               reachable={device.reachable_blue}
+              api={device.active_interface === 'blue'}
             />
           )}
         </div>

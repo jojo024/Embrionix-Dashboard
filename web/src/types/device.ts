@@ -173,6 +173,8 @@ export interface Device {
   firmware_version: string;
   management_ip_red: string;
   management_ip_blue: string;
+  /** Which management path serves the HTTP API ('' = not yet detected). */
+  active_interface: '' | 'red' | 'blue';
   tags: string;
   notes: string;
   monitoring_enabled: boolean;

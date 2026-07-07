@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/embrionix/dashboard/internal/models"
@@ -860,6 +861,38 @@ func (c *EmsfpClient) CheckReachability(ctx context.Context) (reachable bool, re
 	responseMs = time.Since(start).Milliseconds()
 	reachable = err == nil
 	return
+}
+
+// DetectActiveInterface probes the Red and Blue management IPs concurrently at
+// the HTTP API level (GET /self/information) and reports which one actually
+// serves the emSFP API — the EM6 exposes the API on only one interface at a
+// time. Returns models.InterfaceRed or models.InterfaceBlue, or "" when neither
+// answered (device offline or both IPs empty). If both answer, Red wins.
+func DetectActiveInterface(ctx context.Context, redIP, blueIP string, timeoutSec int) string {
+	var redOK, blueOK bool
+	var wg sync.WaitGroup
+	check := func(ip string, ok *bool) {
+		defer wg.Done()
+		reachable, _, _ := NewEmsfpClient(ip, "80", timeoutSec).CheckReachability(ctx)
+		*ok = reachable
+	}
+	if redIP != "" {
+		wg.Add(1)
+		go check(redIP, &redOK)
+	}
+	if blueIP != "" {
+		wg.Add(1)
+		go check(blueIP, &blueOK)
+	}
+	wg.Wait()
+	switch {
+	case redOK:
+		return models.InterfaceRed
+	case blueOK:
+		return models.InterfaceBlue
+	default:
+		return ""
+	}
 }
 
 // TCPProbe performs a lightweight L4 connectivity check by dialing the device's

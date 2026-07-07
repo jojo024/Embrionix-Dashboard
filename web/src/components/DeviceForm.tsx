@@ -2,7 +2,9 @@ import { useState, useEffect } from 'react'
 import { X, Loader } from 'lucide-react'
 import type { Device } from '../types/device'
 
-type FormData = Omit<Device, 'id' | 'created_at' | 'updated_at' | 'status' | 'last_polled_at' | 'reachable_red' | 'reachable_blue' | 'polling_data' | 'slow_response_count'>
+// active_interface is server-managed (detected on create, kept current by the
+// poller), so the form neither shows nor sends it.
+type FormData = Omit<Device, 'id' | 'created_at' | 'updated_at' | 'status' | 'last_polled_at' | 'reachable_red' | 'reachable_blue' | 'polling_data' | 'slow_response_count' | 'active_interface'>
 
 const EMPTY: FormData = {
   name: '',

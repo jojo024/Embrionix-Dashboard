@@ -17,6 +17,14 @@ const (
 	StatusCritical DeviceStatus = "critical"
 )
 
+// Management interface identifiers. The EM6 serves its HTTP API on only one of
+// the two management paths at a time — the "active" interface; the other one
+// answers ICMP only.
+const (
+	InterfaceRed  = "red"
+	InterfaceBlue = "blue"
+)
+
 type Device struct {
 	ID          string       `gorm:"primaryKey;type:text" json:"id"`
 	Name        string       `gorm:"not null" json:"name"`
@@ -28,6 +36,10 @@ type Device struct {
 	FirmwareVersion string   `json:"firmware_version"`
 	ManagementIPRed  string  `gorm:"column:mgmt_ip_red" json:"management_ip_red"`
 	ManagementIPBlue string  `gorm:"column:mgmt_ip_blue" json:"management_ip_blue"`
+	// ActiveInterface records which management path serves the HTTP API
+	// ("red" or "blue"; empty = not yet detected). Detected when the device is
+	// added and kept current by the poller when the API fails over.
+	ActiveInterface string `gorm:"column:active_interface" json:"active_interface"`
 	Tags        string       `json:"tags"`
 	Notes       string       `json:"notes"`
 	MonitoringEnabled bool   `gorm:"default:true" json:"monitoring_enabled"`

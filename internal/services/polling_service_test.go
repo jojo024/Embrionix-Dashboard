@@ -190,3 +190,65 @@ func TestFleetAlarms(t *testing.T) {
 		t.Error("expected an unreachable alarm for d2")
 	}
 }
+
+func TestActiveStandby(t *testing.T) {
+	cases := []struct {
+		name          string
+		device        models.Device
+		wantActive    string
+		wantIP        string
+		wantStandbyIP string
+	}{
+		{
+			name:          "undetected defaults to red",
+			device:        models.Device{ManagementIPRed: "10.0.0.1", ManagementIPBlue: "10.0.1.1"},
+			wantActive:    models.InterfaceRed,
+			wantIP:        "10.0.0.1",
+			wantStandbyIP: "10.0.1.1",
+		},
+		{
+			name:          "detected blue polls blue and pings red",
+			device:        models.Device{ManagementIPRed: "10.0.0.1", ManagementIPBlue: "10.0.1.1", ActiveInterface: models.InterfaceBlue},
+			wantActive:    models.InterfaceBlue,
+			wantIP:        "10.0.1.1",
+			wantStandbyIP: "10.0.0.1",
+		},
+		{
+			name:          "detected red stays red",
+			device:        models.Device{ManagementIPRed: "10.0.0.1", ManagementIPBlue: "10.0.1.1", ActiveInterface: models.InterfaceRed},
+			wantActive:    models.InterfaceRed,
+			wantIP:        "10.0.0.1",
+			wantStandbyIP: "10.0.1.1",
+		},
+		{
+			name:          "active red without red IP falls back to blue",
+			device:        models.Device{ManagementIPBlue: "10.0.1.1", ActiveInterface: models.InterfaceRed},
+			wantActive:    models.InterfaceBlue,
+			wantIP:        "10.0.1.1",
+			wantStandbyIP: "",
+		},
+		{
+			name:          "active blue without blue IP falls back to red",
+			device:        models.Device{ManagementIPRed: "10.0.0.1", ActiveInterface: models.InterfaceBlue},
+			wantActive:    models.InterfaceRed,
+			wantIP:        "10.0.0.1",
+			wantStandbyIP: "",
+		},
+		{
+			name:          "garbage value defaults to red",
+			device:        models.Device{ManagementIPRed: "10.0.0.1", ManagementIPBlue: "10.0.1.1", ActiveInterface: "purple"},
+			wantActive:    models.InterfaceRed,
+			wantIP:        "10.0.0.1",
+			wantStandbyIP: "10.0.1.1",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			active, ip, _, standbyIP := activeStandby(tc.device)
+			if active != tc.wantActive || ip != tc.wantIP || standbyIP != tc.wantStandbyIP {
+				t.Fatalf("got (%s, %s, standby %s), want (%s, %s, standby %s)",
+					active, ip, standbyIP, tc.wantActive, tc.wantIP, tc.wantStandbyIP)
+			}
+		})
+	}
+}
