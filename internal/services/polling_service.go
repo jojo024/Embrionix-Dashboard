@@ -251,27 +251,31 @@ func (s *PollingService) pollDevice(device models.Device, full bool, decapPorts 
 		PolledAt: now,
 	}
 
-	// Dual-path reachability: probe Red and Blue independently at L4.
+	// The EM6 serves its HTTP API on only one management path at a time (the
+	// "active" interface, Red or Blue). Poll the API on the active path and
+	// only ping the standby.
+	activeIface, ip, standbyIface, standbyIP := activeStandby(device)
+
+	// Dual-path reachability: probe Red and Blue independently. The active
+	// path gets a TCP connect (it runs the HTTP server); the standby answers
+	// ICMP only, so it is pinged.
 	probeCtx, probeCancel := context.WithTimeout(context.Background(), timeout)
 	defer probeCancel()
 	if s.pollCfg.ICMPEnabled {
-		s.probeDualPath(probeCtx, device, timeout, state, pollResult)
+		s.probeDualPath(probeCtx, device, timeout, state, pollResult, activeIface)
 	}
 
-	// Choose the IP for the full API poll: prefer a reachable path, else fall
-	// back to Red (or Blue) so we still record a meaningful error.
-	ip := device.ManagementIPRed
-	if state.ReachableRed != nil && !*state.ReachableRed && device.ManagementIPBlue != "" {
-		ip = device.ManagementIPBlue
+	// If the probe already says the active path is down and there is a standby,
+	// try the API there first — the device may have failed over.
+	if standbyIP != "" {
+		reachable := state.ReachableRed
+		if activeIface == models.InterfaceBlue {
+			reachable = state.ReachableBlue
+		}
+		if reachable != nil && !*reachable {
+			activeIface, ip, standbyIface, standbyIP = standbyIface, standbyIP, activeIface, ip
+		}
 	}
-	if ip == "" {
-		ip = device.ManagementIPBlue
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-
-	client := NewEmsfpClient(ip, "80", s.pollCfg.TimeoutSeconds)
 
 	// Carry forward the previous full-poll's static data on a light poll. If we
 	// have never had a successful full poll, force a full one this cycle.
@@ -283,9 +287,33 @@ func (s *PollingService) pollDevice(device models.Device, full bool, decapPorts 
 		full = true
 	}
 
-	start := time.Now()
-	pollingData, err := client.Poll(ctx, full, prevData)
-	responseMs := time.Since(start).Milliseconds()
+	attempt := func(tryIP string) (*models.DevicePollingData, int64, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		client := NewEmsfpClient(tryIP, "80", s.pollCfg.TimeoutSeconds)
+		start := time.Now()
+		pd, err := client.Poll(ctx, full, prevData)
+		return pd, time.Since(start).Milliseconds(), err
+	}
+
+	pollingData, responseMs, err := attempt(ip)
+	// The API moved to the other interface? Retry there once and, on success,
+	// record it as the new active interface.
+	if err != nil && standbyIP != "" {
+		if pd, ms, retryErr := attempt(standbyIP); retryErr == nil {
+			logger.Info("device API failed over to the other interface",
+				zap.String("device", device.Name),
+				zap.String("from", activeIface),
+				zap.String("to", standbyIface),
+			)
+			pollingData, responseMs, err = pd, ms, nil
+			activeIface, ip = standbyIface, standbyIP
+		}
+	}
+	if err == nil && device.ActiveInterface != activeIface {
+		device.ActiveInterface = activeIface // persisted with the Update below
+	}
+
 	state.ResponseMs = responseMs
 	pollResult.ResponseMs = responseMs
 
@@ -477,21 +505,52 @@ func (s *PollingService) EnrichDevice(device *models.Device) {
 	device.ReachableBlue = state.ReachableBlue
 }
 
-// probeDualPath checks the Red and Blue management IPs independently at L4 and
+// activeStandby resolves which management path the API is polled on (active)
+// and which is only pinged (standby). It uses the device's recorded active
+// interface, defaulting to Red when not yet detected, and falls back to
+// whichever IP is actually configured.
+func activeStandby(device models.Device) (activeIface, activeIP, standbyIface, standbyIP string) {
+	active := device.ActiveInterface
+	if active != models.InterfaceBlue {
+		active = models.InterfaceRed
+	}
+	if active == models.InterfaceRed && device.ManagementIPRed == "" {
+		active = models.InterfaceBlue
+	} else if active == models.InterfaceBlue && device.ManagementIPBlue == "" {
+		active = models.InterfaceRed
+	}
+	if active == models.InterfaceBlue {
+		return models.InterfaceBlue, device.ManagementIPBlue, models.InterfaceRed, device.ManagementIPRed
+	}
+	return models.InterfaceRed, device.ManagementIPRed, models.InterfaceBlue, device.ManagementIPBlue
+}
+
+// probeDualPath checks the Red and Blue management IPs independently and
 // records the results on both the live state and the persisted poll result.
+// The active interface runs the HTTP management server, so it is probed with a
+// TCP connect to port 80; the standby interface answers ICMP only, so it is
+// pinged (or TCP-probed when polling.blue_probe is "tcp").
 func (s *PollingService) probeDualPath(
 	ctx context.Context,
 	device models.Device,
 	timeout time.Duration,
 	state *pollState,
 	pollResult *models.PollResult,
+	activeIface string,
 ) {
+	probe := func(ip string, active bool) (bool, int64) {
+		if active || strings.EqualFold(s.pollCfg.BlueProbe, "tcp") {
+			return ProbeTCP(ctx, ip, "80", timeout)
+		}
+		return ProbeICMP(ctx, ip, timeout)
+	}
+
 	var wg sync.WaitGroup
 	if device.ManagementIPRed != "" {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ok, ms := ProbeTCP(ctx, device.ManagementIPRed, "80", timeout)
+			ok, ms := probe(device.ManagementIPRed, activeIface == models.InterfaceRed)
 			state.ReachableRed = &ok
 			state.ResponseMsRed = ms
 			pollResult.ReachableRed = &ok
@@ -501,16 +560,7 @@ func (s *PollingService) probeDualPath(
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			// The Blue interface on an EM6 typically answers ICMP but does not run
-			// the HTTP management server, so a TCP probe would falsely read offline.
-			// Default to ICMP for Blue; allow TCP via polling.blue_probe.
-			var ok bool
-			var ms int64
-			if strings.EqualFold(s.pollCfg.BlueProbe, "tcp") {
-				ok, ms = ProbeTCP(ctx, device.ManagementIPBlue, "80", timeout)
-			} else {
-				ok, ms = ProbeICMP(ctx, device.ManagementIPBlue, timeout)
-			}
+			ok, ms := probe(device.ManagementIPBlue, activeIface == models.InterfaceBlue)
 			state.ReachableBlue = &ok
 			state.ResponseMsBlue = ms
 			pollResult.ReachableBlue = &ok

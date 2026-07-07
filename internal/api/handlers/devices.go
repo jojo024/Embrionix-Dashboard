@@ -69,16 +69,22 @@ func (h *DeviceHandler) CreateDevice(c *gin.Context) {
 		return
 	}
 
-	// Auto-fetch serial number and firmware version from the device
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer cancel()
+
+	// Detect which management interface serves the HTTP API (the EM6 exposes
+	// it on only one path at a time); the poller keeps it current afterwards.
+	device.ActiveInterface = services.DetectActiveInterface(
+		ctx, device.ManagementIPRed, device.ManagementIPBlue, 10)
+
+	// Auto-fetch serial number and firmware version from the device via the
+	// active interface (fall back to whichever IP is set if neither answered).
 	ip := device.ManagementIPRed
-	if ip == "" {
+	if device.ActiveInterface == models.InterfaceBlue || ip == "" {
 		ip = device.ManagementIPBlue
 	}
 
 	client := services.NewEmsfpClient(ip, "80", 10)
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
-	defer cancel()
-
 	info, err := client.FetchInfo(ctx)
 	if err == nil {
 		// Auto-populate firmware version from device; don't override if user provided it
@@ -106,9 +112,21 @@ func (h *DeviceHandler) UpdateDevice(c *gin.Context) {
 		return
 	}
 
+	prevRed, prevBlue, prevActive := existing.ManagementIPRed, existing.ManagementIPBlue, existing.ActiveInterface
+
 	if err := c.ShouldBindJSON(existing); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+	// ActiveInterface is server-managed (detected on create, kept current by
+	// the poller): ignore whatever the client sent, and re-detect from scratch
+	// when a management IP changed.
+	existing.ActiveInterface = prevActive
+	if existing.ManagementIPRed != prevRed || existing.ManagementIPBlue != prevBlue {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+		defer cancel()
+		existing.ActiveInterface = services.DetectActiveInterface(
+			ctx, existing.ManagementIPRed, existing.ManagementIPBlue, 10)
 	}
 	existing.UpdatedAt = time.Now()
 

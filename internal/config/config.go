@@ -90,10 +90,11 @@ type PollingConfig struct {
 	HistoryRetentionDays int  `mapstructure:"history_retention_days"`
 	FullEvery            int  `mapstructure:"full_every"`            // do a full (all-endpoint) poll every Nth cycle
 	MaxConcurrentPolls   int  `mapstructure:"max_concurrent_polls"`  // cap simultaneous device polls to bound bursts
-	// BlueProbe selects how the Blue management path's reachability is checked:
-	//   "icmp" — OS ping (for devices that answer ICMP but not TCP on Blue)
-	//   "tcp"  — TCP connect to port 80 (same as Red)
-	// Red is always probed via TCP (it runs the HTTP management API).
+	// BlueProbe selects how the STANDBY management path's reachability is checked:
+	//   "icmp" — OS ping (the standby answers ICMP but does not run the HTTP server)
+	//   "tcp"  — TCP connect to port 80 (same as the active path)
+	// The active interface (Red or Blue, detected per device) is always probed via
+	// TCP since it runs the HTTP management API.
 	BlueProbe string `mapstructure:"blue_probe"`
 }
 
