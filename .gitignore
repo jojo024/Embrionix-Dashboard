@@ -40,3 +40,8 @@ Thumbs.db
 *.swp
 *.swo
 *~
+
+# ── Local build/run leftovers ─────────────────────────────────────────────────
+/server
+/server.exe
+*.log
